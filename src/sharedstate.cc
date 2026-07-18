@@ -47,7 +47,7 @@
 
 #include <util/rsdebug.h>
 #include <util/rserrorbubbleorexit.h>
-#include <util/rsdebuglevel2.h>
+#include <util/rsdebuglevel1.h>
 
 
 std::task<bool> SharedState::syncWithPeer(
@@ -328,7 +328,7 @@ std::task<ssize_t> SharedState::sendNetworkMessage(
 	totalAckBytes = htonl(totalAckBytes);
 	if(totalAckBytes != totalSentBytes) RS_UNLIKELY
 	{
-		RS_WARN( "Peer acknowledged ", totalAckBytes,
+		RS_DBG2( "Peer acknowledged ", totalAckBytes,
 		         " bytes instead of ", totalSentBytes );
 		// TODO: pass peer address
 		// TODO: define proper error condition instead of abusing std::errc
@@ -882,7 +882,7 @@ std::task<ssize_t> SharedState::merge(
 		if( isRemote && ownAuthorship &&
 		        sliceEntry.mTtl > knownEntry.mTtl ) RS_UNLIKELY
 		{
-			RS_WARN( "Discarding received known entry: ", stateKey, " ",
+			RS_DBG2( "Discarding received known entry: ", stateKey, " ",
 			         "authored by this node with higher TTL from remote peer: ",
 			         peerAddr, " is remote peer ill?" );
 			continue;

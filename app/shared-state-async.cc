@@ -34,7 +34,7 @@
 
 #include <util/rsdebug.h>
 #include <util/stacktrace.h>
-#include <util/rsdebuglevel2.h>
+#include <util/rsdebuglevel1.h>
 
 
 static CrashStackTrace gCrashStackTrace;
