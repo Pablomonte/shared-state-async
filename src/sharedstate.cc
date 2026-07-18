@@ -82,7 +82,7 @@ std::task<bool> SharedState::syncWithPeer(
 		/* If there is a failure even closing a socket or terminating a child
 		 * process there isn't much we can do, so let downstream function report
 		 * the error and terminate the process */
-		co_await ioContext.closeAFD(tSocket);
+		co_await mIoContext.closeAFD(tSocket);
 		co_return isSuccess;
 	};
 #else
@@ -379,7 +379,7 @@ std::task<bool> SharedState::handleReqSyncConnection(
 do \
 { \
 	co_await mIoContext.closeAFD(pSocket); \
-	RS_DBG3("IOContext status after clenup: ", ioContext); \
+	RS_DBG3("IOContext status after clenup: ", mIoContext); \
 } \
 while(false)
 
@@ -813,6 +813,7 @@ void SharedState::StateEntry::serial_process(
         RsGenericSerializer::SerializeContext& ctx)
 {
 	RS_SERIAL_PROCESS(mAuthor);
+	RS_SERIAL_PROCESS(mVersion);
 
 	decltype(mTtl)::rep tTtl = mTtl.count();
 	RsTypeSerializer::serial_process(j, ctx, tTtl, "mTtl");
@@ -871,38 +872,42 @@ std::task<ssize_t> SharedState::merge(
 			RS_DBG4("Inserted new entry with key: ", stateKey);
 			continue;
 		}
-		const auto& knownEntry = knownEntryIt->second;
+		auto& knownEntry = knownEntryIt->second;
 		const bool ownAuthorship = knownEntry.mAuthor == authorPlaceOlder();
 
 		/* When receiving data authored by this node from remote nodes with
-		 * higher TTL then our own, something fishy is happening.
-		 * Ignore the remote entry and print a warning.
-		 * Instead when the data is received from the CLI if some own authored
-		 * record have higher TTL its normal and overwriting is accepted */
+		 * higher version than our own, this happens after this node restarts 
+		 * and version counter is lost. Recover by keeping data but
+		 * adopting the higher version + 1. Next sync will propagate our data. */
 		if( isRemote && ownAuthorship &&
-		        sliceEntry.mTtl > knownEntry.mTtl ) RS_UNLIKELY
+		        sliceEntry.mVersion > knownEntry.mVersion ) RS_UNLIKELY
 		{
-			RS_DBG2( "Discarding received known entry: ", stateKey, " ",
-			         "authored by this node with higher TTL from remote peer: ",
-			         peerAddr, " is remote peer ill?" );
+			knownEntry.mVersion = sliceEntry.mVersion + 1;
+			++allChanges;
+			RS_INFO( "Version recovery for: ", stateKey,
+			         " remote had version: ", sliceEntry.mVersion,
+			         " now at: ", knownEntry.mVersion );
 			continue;
 		}
 
-		/* Avoid overwrite of own entries from remotes peers when the TTL is
-		 * equal, while keep accepting it from CLI */
-		const auto minUpdateTtl = (isRemote && ownAuthorship) ?
-		            knownEntry.mTtl + std::chrono::seconds(1) : knownEntry.mTtl;
-
-		if( sliceEntry.mTtl >= knownEntry.mTtl )
+		if(sliceEntry.mVersion > knownEntry.mVersion)
 		{
 			bool significant = knownEntry.mData != sliceEntry.mData;
-			RS_DBG4( "Updating entry with key: ", stateKey, " TTL: ",
-			         sliceEntry.mTtl, " > ", knownEntry.mTtl,
+			RS_DBG4( "Updating entry with key: ", stateKey, " version: ",
+			         sliceEntry.mVersion, " > ", knownEntry.mVersion,
 			         " significant: ", significant? "true" : "false" );
 			if(significant) ++significantChanges;
 			++allChanges;
 			tState.erase(stateKey);
 			tState.emplace(stateKey, sliceEntry);
+		}
+		/* If versions are equal, prefer entry with higher TTL (fresher) */
+		else if( sliceEntry.mVersion == knownEntry.mVersion &&
+		         sliceEntry.mTtl > knownEntry.mTtl )
+		{
+			tState.erase(stateKey);
+			tState.emplace(stateKey, sliceEntry);
+			++allChanges;
 		}
 	}
 

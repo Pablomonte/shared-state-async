@@ -44,6 +44,9 @@ std::task<NoReturn> SharedStateCli::insert(const std::string& typeName)
 		            typeName );
 	auto& tState = typesIt->second;
 
+	// First sync with local peer to get current state including versions
+	co_await SharedState::syncWithPeer(typeName, localInstanceAddr());
+
 	RsJson jsonInput;
 
 	{
@@ -60,14 +63,19 @@ std::task<NoReturn> SharedStateCli::insert(const std::string& typeName)
 
 	for(auto& member : jsonInput.GetObject())
 	{
-		auto& entry = tState[member.name.GetString()];
+		const std::string entryKey = member.name.GetString();
+		auto existingIt = tState.find(entryKey);
+
+		auto& entry = tState[entryKey];
 		entry.mAuthor = authorPlaceOlder();
-		// Take in account merge being conservative
-		entry.mTtl = mTypeConf[typeName].mBleachTTL +
-		        mTypeConf[typeName].mUpdateInterval + std::chrono::seconds(1);
+		// Increment version from existing entry, or start at 1 for new entries
+		entry.mVersion = (existingIt != tState.end()) ?
+		        existingIt->second.mVersion + 1 : 1;
+		entry.mTtl = mTypeConf[typeName].mBleachTTL;
 		entry.mData.CopyFrom(member.value, entry.mData.GetAllocator());
 	}
 
+	// Sync again to push updated entries to the peer
 	co_await SharedState::syncWithPeer(typeName, localInstanceAddr());
 
 	exit(0);
